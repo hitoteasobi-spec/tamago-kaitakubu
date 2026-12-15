@@ -2,7 +2,7 @@ import {course,finish,limit,fresh,tick,result} from './ride.js';
 const $=id=>document.getElementById(id), cv=$('road'), c=cv.getContext('2d'), W=400,H=550;
 const cn=Math.cos, sn=Math.sin, PI=Math.PI, TAU=PI*2, clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac;
+let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac,noiseBuffer,pedalPhase=0;
 function grad(x,y,u,v,st){const g=c.createLinearGradient(x,y,u,v);for(const [t,col] of st)g.addColorStop(t,col);return g;}
 function rect(x,y,w,h,r,col){c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();}
 function poly(points,col){c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=col;c.fill();}
@@ -130,19 +130,52 @@ function indoor(){
   const ok=ride.eggs.filter(e=>!e).length;text(ok+' 個、無事。',200,336,23,'#304536');
  }else carton(200,347,1.10);
 }
-function tone(n){
- if(!ac)return;
- try{const osc=ac.createOscillator(),gg=ac.createGain(),t=ac.currentTime;osc.type=n?'triangle':'sine';osc.frequency.setValueAtTime(n?200:105,t);osc.frequency.exponentialRampToValueAtTime(n?67:54,t+.12);gg.gain.setValueAtTime(.07,t);gg.gain.exponentialRampToValueAtTime(.001,t+.17);osc.connect(gg).connect(ac.destination);osc.start(t);osc.stop(t+.18);}catch{}
+// Original effects synthesized in the browser; no audio downloads.
+function unlockAudio(){
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)return;
+  ac??=new Audio();
+  if(ac.state!=='running')ac.resume().catch(()=>{});
+ }catch{}
+}
+function sound(effect){
+ if(ac?.state!=='running')return;
+ try{
+  const t=ac.currentTime;
+  function note(type,hz,end,vol,duration,delay=0){
+   const at=t+delay,o=ac.createOscillator(),g=ac.createGain();o.type=type;
+   o.frequency.setValueAtTime(hz,at);o.frequency.exponentialRampToValueAtTime(end,at+duration*.8);
+   g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+.008);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
+   o.connect(g);g.connect(ac.destination);o.start(at);o.stop(at+duration+.01);
+  }
+  function rustle(hz,vol,duration,delay=0){
+   if(!noiseBuffer){
+    noiseBuffer=ac.createBuffer(1,Math.ceil(ac.sampleRate*.25),ac.sampleRate);
+    const data=noiseBuffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+   }
+   const at=t+delay,o=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+   o.buffer=noiseBuffer;f.type='bandpass';f.frequency.value=hz;f.Q.value=.85;
+   g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+.01);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
+   o.connect(f);f.connect(g);g.connect(ac.destination);o.start(at,0,duration);
+  }
+  if(effect==='pedal'){rustle(1950,.075,.075);note('triangle',440,245,.025,.07)}
+  else if(effect==='bump'){note('sine',116,50,.155,.18);rustle(520,.13,.13)}
+  else if(effect==='crack'){note('sine',118,49,.15,.18);rustle(1750,.34,.14);note('triangle',440,105,.067,.085)}
+  else if(effect==='home'){note('sine',660,600,.074,.18);note('sine',880,800,.076,.23,.11)}
+  else if(effect==='open'){note('triangle',320,160,.105,.085);rustle(1220,.32,.16);rustle(1780,.19,.13,.08)}
+ }catch{}
 }
 function setPanel(m){
  mode=m;$('intro').hidden=m!=='intro';$('arrived').hidden=m!=='arrived';$('summary').hidden=m!=='result';$('late').hidden=m!=='late';$('hud').hidden=m!=='ride';
 }
 function start(){
- ride=fresh();jolt=0;broken=0;pointer=null;key=false;setPanel('ride');
+ ride=fresh();jolt=0;broken=0;pedalPhase=.95;pointer=null;key=false;setPanel('ride');
  cv.focus({preventScroll:true});
- try{ac??=new AudioContext();ac.resume().catch(()=>{});}catch{}
+ unlockAudio();
 }
 function openPack(){
+ unlockAudio();sound('open');
  reveal=0;const [ok,name,desc]=result(ride);
  $('tally').replaceChildren();const tag=document.createElement('strong');tag.textContent=ok+' / 10個';$('tally').append(tag,'　'+ride.time.toFixed(1)+'秒');
  $('award').textContent=name;$('comment').textContent=desc;setPanel('result');
@@ -161,9 +194,13 @@ function frame(t){
  const dt=last?clamp((t-last)/1000,0,.045):0;last=t;now+=dt;
  if(!document.hidden){
   if(mode==='ride'){
-   tick(ride,dt,pointer!==null||key);if(ride.event){broken=ride.event.broken.length;jolt=broken?.79+broken*.2:.19;tone(broken);}
+   const pedaling=pointer!==null||key;
+   tick(ride,dt,pedaling);
+   if(pedaling){pedalPhase+=dt*(1.35+ride.v*.2);if(pedalPhase>=1){pedalPhase%=1;sound('pedal')}}
+   else pedalPhase=.95;
+   if(ride.event){broken=ride.event.broken.length;jolt=broken?.79+broken*.2:.19;sound(broken?'crack':'bump');}
    jolt=Math.max(0,jolt-dt*1.85);hud();
-   if(ride.done){clear();setPanel('arrived');$('open').focus({preventScroll:true});$('tip').textContent='家に着いた！ パックを開けよう。';}
+   if(ride.done){sound('home');clear();setPanel('arrived');$('open').focus({preventScroll:true});$('tip').textContent='家に着いた！ パックを開けよう。';}
    else if(ride.timeout){clear();$('left').textContent='家まであと '+Math.ceil(finish-ride.x)+' m。卵のパックは開けられず。';setPanel('late');$('again').focus({preventScroll:true});$('tip').textContent='平らな道はこいで、段差の前だけ減速。';}
   }else if(mode==='result')reveal+=dt;
   c.setTransform(2,0,0,2,0,0);
@@ -176,7 +213,7 @@ function clear(){pointer=null;key=false;}
 $('limit').textContent=limit+'秒';$('start').onclick=start;$('retry').onclick=start;$('again').onclick=start;$('open').onclick=openPack;
 cv.addEventListener('pointerdown',e=>{
  if(mode!=='ride'||pointer!==null||e.button!==0)return;
- e.preventDefault();pointer=e.pointerId;cv.setPointerCapture(e.pointerId);
+ e.preventDefault();unlockAudio();pointer=e.pointerId;cv.setPointerCapture(e.pointerId);
 });
 for(const name of ['pointerup','pointercancel','lostpointercapture'])cv.addEventListener(name,e=>{if(pointer===e.pointerId)pointer=null;});
 window.addEventListener('keydown',e=>{if(mode==='ride'&&(e.code==='Space'||e.code==='ArrowUp')){e.preventDefault();key=true;}});
