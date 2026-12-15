@@ -2,7 +2,7 @@ import {course,finish,limit,fresh,tick,result} from './ride.js';
 const $=id=>document.getElementById(id), cv=$('road'), c=cv.getContext('2d'), W=400,H=550;
 const cn=Math.cos, sn=Math.sin, PI=Math.PI, TAU=PI*2, clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac,noiseBuffer;
+let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac,noiseBuffer,shellBuffer;
 function grad(x,y,u,v,st){const g=c.createLinearGradient(x,y,u,v);for(const [t,col] of st)g.addColorStop(t,col);return g;}
 function rect(x,y,w,h,r,col){c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();}
 function poly(points,col){c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=col;c.fill();}
@@ -116,7 +116,7 @@ function bike(){
  for(let j=0;j<5;j++)line([[-153+j*3,23+j*9],[151-j*3,23+j*9]],j%2?'#67745a':'#3d5547',2);
  line([[-149,23],[-141,67],[138,67],[151,23]],'#253e36',4);
  line([[-146,25],[147,25]],'#8b9471',3);
- if(broken>0&&strength>.2){text('ピキッ',111,-93-strength*17,20,'#fff2c7');}
+ if(broken>0&&strength>.2){text('ピシッ',111,-93-strength*17,20,'#fff2c7');}
  c.restore();
 }
 function indoor(){
@@ -159,12 +159,23 @@ function sound(effect){
    g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+attack);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
    o.connect(f);f.connect(g);g.connect(ac.destination);o.start(at,0,duration);
   }
-  if(effect==='bump'){note('sine',116,50,.155,.18);rustle(520,.13,.13)}
-  else if(effect==='crack'){
-   // A brittle shell snap: a sharp crack and two tiny fractures, with no low impact tone.
-   rustle(3100,.58,.029,0,.0018,.93);
-   rustle(4600,.30,.021,.012,.0014,1.1);
-   rustle(2650,.24,.035,.029,.002,1.25);
+  if(effect==='crack'){
+   // One dry hairline fracture: a fine, continuous burst, with no contact thud or repeated ticks.
+   if(!shellBuffer){
+    const sr=ac.sampleRate,len=Math.ceil(sr*.036);
+    shellBuffer=ac.createBuffer(1,len,sr);
+    const samples=shellBuffer.getChannelData(0);
+    let seed=713,prior=0;
+    for(let i=0;i<len;i++){
+     const u=i/sr;
+     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+     const raw=seed/2147483648-1,grain=(raw-prior)*.48;prior=raw;
+     const env=Math.min(1,u/.0018)*Math.exp(-u/.0062)*Math.min(1,(len-i)/(sr*.004));
+     const ring=Math.sin(2*Math.PI*(3380*u-3550*u*u))*Math.exp(-u/.0022);
+     samples[i]=(grain*.32+ring*.075)*env;
+    }
+   }
+   const snap=ac.createBufferSource();snap.buffer=shellBuffer;snap.connect(ac.destination);snap.start(t);
   }
   else if(effect==='home'){note('sine',660,600,.074,.18);note('sine',880,800,.076,.23,.11)}
   else if(effect==='open'){note('triangle',320,160,.105,.085);rustle(1220,.32,.16);rustle(1780,.19,.13,.08)}
@@ -199,7 +210,7 @@ function frame(t){
  if(!document.hidden){
   if(mode==='ride'){
    tick(ride,dt,pointer!==null||key);
-   if(ride.event){broken=ride.event.broken.length;jolt=broken?.79+broken*.2:.19;sound(broken?'crack':'bump');}
+   if(ride.event){broken=ride.event.broken.length;jolt=broken?.79+broken*.2:.19;if(broken)sound('crack');}
    jolt=Math.max(0,jolt-dt*1.85);hud();
    if(ride.done){sound('home');clear();setPanel('arrived');$('open').focus({preventScroll:true});$('tip').textContent='家に着いた！ パックを開けよう。';}
    else if(ride.timeout){clear();$('left').textContent='家まであと '+Math.ceil(finish-ride.x)+' m。卵のパックは開けられず。';setPanel('late');$('again').focus({preventScroll:true});$('tip').textContent='平らな道はこいで、段差の前だけ減速。';}
