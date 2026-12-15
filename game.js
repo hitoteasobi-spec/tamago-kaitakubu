@@ -2,7 +2,7 @@ import {course,finish,limit,fresh,tick,result} from './ride.js';
 const $=id=>document.getElementById(id), cv=$('road'), c=cv.getContext('2d'), W=400,H=550;
 const cn=Math.cos, sn=Math.sin, PI=Math.PI, TAU=PI*2, clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac,noiseBuffer,pedalPhase=0;
+let ride=fresh(),mode='intro',pointer=null,key=false,last=0,now=0,jolt=0,broken=0,reveal=0,ac,noiseBuffer;
 function grad(x,y,u,v,st){const g=c.createLinearGradient(x,y,u,v);for(const [t,col] of st)g.addColorStop(t,col);return g;}
 function rect(x,y,w,h,r,col){c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();}
 function poly(points,col){c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=col;c.fill();}
@@ -149,19 +149,23 @@ function sound(effect){
    g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+.008);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
    o.connect(g);g.connect(ac.destination);o.start(at);o.stop(at+duration+.01);
   }
-  function rustle(hz,vol,duration,delay=0){
+  function rustle(hz,vol,duration,delay=0,attack=.01,q=.85){
    if(!noiseBuffer){
     noiseBuffer=ac.createBuffer(1,Math.ceil(ac.sampleRate*.25),ac.sampleRate);
     const data=noiseBuffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
    }
    const at=t+delay,o=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
-   o.buffer=noiseBuffer;f.type='bandpass';f.frequency.value=hz;f.Q.value=.85;
-   g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+.01);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
+   o.buffer=noiseBuffer;f.type='bandpass';f.frequency.value=hz;f.Q.value=q;
+   g.gain.setValueAtTime(.0001,at);g.gain.exponentialRampToValueAtTime(vol,at+attack);g.gain.exponentialRampToValueAtTime(.0001,at+duration);
    o.connect(f);f.connect(g);g.connect(ac.destination);o.start(at,0,duration);
   }
-  if(effect==='pedal'){rustle(1950,.075,.075);note('triangle',440,245,.025,.07)}
-  else if(effect==='bump'){note('sine',116,50,.155,.18);rustle(520,.13,.13)}
-  else if(effect==='crack'){note('sine',118,49,.15,.18);rustle(1750,.34,.14);note('triangle',440,105,.067,.085)}
+  if(effect==='bump'){note('sine',116,50,.155,.18);rustle(520,.13,.13)}
+  else if(effect==='crack'){
+   // A brittle shell snap: a sharp crack and two tiny fractures, with no low impact tone.
+   rustle(3100,.58,.029,0,.0018,.93);
+   rustle(4600,.30,.021,.012,.0014,1.1);
+   rustle(2650,.24,.035,.029,.002,1.25);
+  }
   else if(effect==='home'){note('sine',660,600,.074,.18);note('sine',880,800,.076,.23,.11)}
   else if(effect==='open'){note('triangle',320,160,.105,.085);rustle(1220,.32,.16);rustle(1780,.19,.13,.08)}
  }catch{}
@@ -170,7 +174,7 @@ function setPanel(m){
  mode=m;$('intro').hidden=m!=='intro';$('arrived').hidden=m!=='arrived';$('summary').hidden=m!=='result';$('late').hidden=m!=='late';$('hud').hidden=m!=='ride';
 }
 function start(){
- ride=fresh();jolt=0;broken=0;pedalPhase=.95;pointer=null;key=false;setPanel('ride');
+ ride=fresh();jolt=0;broken=0;pointer=null;key=false;setPanel('ride');
  cv.focus({preventScroll:true});
  unlockAudio();
 }
@@ -194,10 +198,7 @@ function frame(t){
  const dt=last?clamp((t-last)/1000,0,.045):0;last=t;now+=dt;
  if(!document.hidden){
   if(mode==='ride'){
-   const pedaling=pointer!==null||key;
-   tick(ride,dt,pedaling);
-   if(pedaling){pedalPhase+=dt*(1.35+ride.v*.2);if(pedalPhase>=1){pedalPhase%=1;sound('pedal')}}
-   else pedalPhase=.95;
+   tick(ride,dt,pointer!==null||key);
    if(ride.event){broken=ride.event.broken.length;jolt=broken?.79+broken*.2:.19;sound(broken?'crack':'bump');}
    jolt=Math.max(0,jolt-dt*1.85);hud();
    if(ride.done){sound('home');clear();setPanel('arrived');$('open').focus({preventScroll:true});$('tip').textContent='家に着いた！ パックを開けよう。';}
